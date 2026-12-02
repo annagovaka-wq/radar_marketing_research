@@ -58,21 +58,13 @@ await sql`CREATE TABLE IF NOT EXISTS weak_signals (
 )`;
 
 const cards = [...bootstrap.tables.cards, ...(await inbox("cards")).flat()];
-for (const item of cards) {
+const cardEntries = cards.map((item) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(item.date) || !topics.has(item.topic) || !kinds.has(item.kind)) {
     throw new Error(`Invalid card fields: ${item.url}`);
   }
-  const id = item.id || randomUUID();
-  const canonicalUrl = canonicalizeUrl(item.url);
-  await sql.query(`INSERT INTO cards
-    (id, date, headline, organization, country, topic, kind, why, url, canonical_url,
-     source, created_at, sample, methodology, data_period)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
-    ON CONFLICT (canonical_url) DO NOTHING`,
-    [id, item.date, item.headline, item.organization ?? null, item.country, item.topic,
-      item.kind, item.why, item.url, canonicalUrl, item.source, item.created_at ?? Date.now(),
-      item.sample ?? null, item.methodology ?? null, item.data_period ?? null]);
-}
+  return { ...item, id: item.id || randomUUID(), canonicalUrl: canonicalizeUrl(item.url) };
+});
+const stagedCards = new Map(cardEntries.map((item) => [item.id, item.organization ?? null]));
 
 const trendUpdates = await inbox("trend-updates");
 const trends = [
@@ -80,31 +72,50 @@ const trends = [
   ...(await inbox("trends")).flat(),
   ...trendUpdates.flatMap((update) => update.trends ?? [])
 ];
-for (const item of trends) {
+const trendEntries = await Promise.all(trends.map(async (item) => {
   const id = item.id || randomUUID();
   const cardIds = [...new Set(item.card_ids ?? bootstrap.tables.trend_cards
     .filter((link) => link.trend_id === id).map((link) => link.card_id))];
   if (cardIds.length < 3) throw new Error(`Trend needs three cards: ${id}`);
   const found = await sql.query("SELECT id, organization FROM cards WHERE id = ANY($1::text[])", [cardIds]);
-  if (found.length !== cardIds.length || new Set(found.map((row) => row.organization).filter(Boolean)).size < 2) {
+  const organizations = new Map(found.map((row) => [row.id, row.organization]));
+  for (const cardId of cardIds) {
+    if (stagedCards.has(cardId)) organizations.set(cardId, stagedCards.get(cardId));
+  }
+  if (organizations.size !== cardIds.length || new Set([...organizations.values()].filter(Boolean)).size < 2) {
     throw new Error(`Trend needs cards from two organizations: ${id}`);
   }
-  await sql.query(`INSERT INTO trends (id, name, description, researcher_check, created_at)
-    VALUES ($1,$2,$3,$4,$5) ON CONFLICT (id) DO NOTHING`,
-    [id, item.name, item.description, item.researcher_check ?? item.researcherCheck, item.created_at ?? Date.now()]);
-  for (const cardId of cardIds) {
-    await sql.query("INSERT INTO trend_cards (trend_id, card_id) VALUES ($1,$2) ON CONFLICT DO NOTHING", [id, cardId]);
-  }
-}
+  return { ...item, id, cardIds };
+}));
 
 const signals = [
   ...bootstrap.tables.weak_signals,
   ...(await inbox("weak-signals")).flat(),
   ...trendUpdates.flatMap((update) => update.weak_signals ?? [])
 ];
-for (const item of signals) {
-  await sql.query(`INSERT INTO weak_signals (id, card_id, reason, created_at)
-    VALUES ($1,$2,$3,$4) ON CONFLICT (card_id) DO NOTHING`,
-    [item.id || randomUUID(), item.card_id ?? item.cardId, item.reason, item.created_at ?? Date.now()]);
+const queries = [];
+for (const item of cardEntries) {
+  queries.push(sql.query(`INSERT INTO cards
+    (id, date, headline, organization, country, topic, kind, why, url, canonical_url,
+     source, created_at, sample, methodology, data_period)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+    ON CONFLICT (canonical_url) DO NOTHING`,
+    [item.id, item.date, item.headline, item.organization ?? null, item.country, item.topic,
+      item.kind, item.why, item.url, item.canonicalUrl, item.source, item.created_at ?? Date.now(),
+      item.sample ?? null, item.methodology ?? null, item.data_period ?? null]));
 }
+for (const item of trendEntries) {
+  queries.push(sql.query(`INSERT INTO trends (id, name, description, researcher_check, created_at)
+    VALUES ($1,$2,$3,$4,$5) ON CONFLICT (id) DO NOTHING`,
+    [item.id, item.name, item.description, item.researcher_check ?? item.researcherCheck, item.created_at ?? Date.now()]));
+  for (const cardId of item.cardIds) {
+    queries.push(sql.query("INSERT INTO trend_cards (trend_id, card_id) VALUES ($1,$2) ON CONFLICT DO NOTHING", [item.id, cardId]));
+  }
+}
+for (const item of signals) {
+  queries.push(sql.query(`INSERT INTO weak_signals (id, card_id, reason, created_at)
+    VALUES ($1,$2,$3,$4) ON CONFLICT (card_id) DO NOTHING`,
+    [item.id || randomUUID(), item.card_id ?? item.cardId, item.reason, item.created_at ?? Date.now()]));
+}
+if (queries.length) await sql.transaction(queries);
 console.log(`Database sync complete: ${cards.length} card files, ${trends.length} trend files, ${signals.length} signal files`);
