@@ -13,6 +13,6 @@
 
 ## Обновление по расписанию
 
-Задача карточек записывает по одному JSON-файлу в `data/inbox/cards/`, задача трендов — в `data/inbox/trends/` и `data/inbox/weak-signals/`. Для записи используется подключение GitHub в ChatGPT, без ключа в тексте задачи. Коммит в основной ветке запускает Vercel Production build, который проверяет поля и добавляет записи в Neon. Затем задача читает публичный сайт и проверяет результат.
+Задача карточек записывает один JSON-массив за запуск в `data/inbox/cards/YYYY-MM-DD.json`. Задача трендов записывает один объект с массивами `trends` и `weak_signals` в `data/inbox/trend-updates/YYYY-MM-DD.json`. Обе задачи сначала читают опубликованные карточки и их ID через `GET /api/radar`, затем пишут в основную ветку через подключение GitHub в ChatGPT без ключа в тексте задачи. Коммит запускает Vercel Production build, который добавляет записи в Neon. Задачи проверяют результат повторным чтением `/api/radar`.
 
 `POST /api/write/cards`, `/api/write/trends` и `/api/write/weak-signals` — запасной адрес записи. Он требует `Authorization: Bearer <RADAR_WRITE_TOKEN>`; токен хранится только в Vercel. Публичные посетители могут только читать страницы.
