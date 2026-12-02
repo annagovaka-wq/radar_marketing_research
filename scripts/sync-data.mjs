@@ -57,7 +57,7 @@ await sql`CREATE TABLE IF NOT EXISTS weak_signals (
   reason text NOT NULL, created_at bigint NOT NULL
 )`;
 
-const cards = [...bootstrap.tables.cards, ...await inbox("cards")];
+const cards = [...bootstrap.tables.cards, ...(await inbox("cards")).flat()];
 for (const item of cards) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(item.date) || !topics.has(item.topic) || !kinds.has(item.kind)) {
     throw new Error(`Invalid card fields: ${item.url}`);
@@ -74,7 +74,12 @@ for (const item of cards) {
       item.sample ?? null, item.methodology ?? null, item.data_period ?? null]);
 }
 
-const trends = [...bootstrap.tables.trends, ...await inbox("trends")];
+const trendUpdates = await inbox("trend-updates");
+const trends = [
+  ...bootstrap.tables.trends,
+  ...(await inbox("trends")).flat(),
+  ...trendUpdates.flatMap((update) => update.trends ?? [])
+];
 for (const item of trends) {
   const id = item.id || randomUUID();
   const cardIds = [...new Set(item.card_ids ?? bootstrap.tables.trend_cards
@@ -92,7 +97,11 @@ for (const item of trends) {
   }
 }
 
-const signals = [...bootstrap.tables.weak_signals, ...await inbox("weak-signals")];
+const signals = [
+  ...bootstrap.tables.weak_signals,
+  ...(await inbox("weak-signals")).flat(),
+  ...trendUpdates.flatMap((update) => update.weak_signals ?? [])
+];
 for (const item of signals) {
   await sql.query(`INSERT INTO weak_signals (id, card_id, reason, created_at)
     VALUES ($1,$2,$3,$4) ON CONFLICT (card_id) DO NOTHING`,
