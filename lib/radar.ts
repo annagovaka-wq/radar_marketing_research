@@ -18,7 +18,7 @@ export const cardInput = z.object({
 export const trendInput = z.object({
   id, name: line, description: z.string().trim().min(1).max(2400),
   researcher_check: z.string().trim().min(1).max(2400),
-  card_ids: z.array(z.string().trim().min(1)).min(1).max(100)
+  card_ids: z.array(z.string().trim().min(1)).min(3).max(100)
 }).strict();
 export const signalInput = z.object({
   id, card_id: z.string().trim().min(1),
@@ -58,8 +58,12 @@ export async function addCard(raw: unknown) {
 export async function addTrend(raw: unknown) {
   const input = trendInput.parse(raw);
   const cardIds = [...new Set(input.card_ids)];
-  const found = await getDb().select({ id: cards.id }).from(cards).where(inArray(cards.id, cardIds));
+  if (cardIds.length < 3) throw new RadarError(400, "Для тренда нужны три разные карточки");
+  const found = await getDb().select({ id: cards.id, organization: cards.organization }).from(cards).where(inArray(cards.id, cardIds));
   if (found.length !== cardIds.length) throw new RadarError(400, "Не все card_ids существуют");
+  if (new Set(found.map((card) => card.organization).filter(Boolean)).size < 2) {
+    throw new RadarError(400, "Для тренда нужны две разные организации");
+  }
   const trendId = input.id || crypto.randomUUID();
   const db = getDb();
   await db.batch([
