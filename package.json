@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "node scripts/sync-data.mjs && next build",
+    "build": "next build && node scripts/sync-data.mjs",
     "start": "next start"
   },
   "dependencies": {
